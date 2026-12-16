@@ -64,6 +64,7 @@ pub fn run() {
             commands::change_password,
             commands::migrate_password,
             commands::export_backup,
+            commands::export_passwords,
             commands::import_backup
         ])
         .build(tauri::generate_context!())

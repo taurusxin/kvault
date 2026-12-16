@@ -55,8 +55,9 @@ export function SettingsDialog({
   const [working, setWorking] = useState(false);
   const [tested, setTested] = useState(false);
   const [security, setSecurity] = useState<
-    "change" | "migrate" | "import" | "system" | null
+    "change" | "migrate" | "import" | "system" | "export" | null
   >(null);
+  const [format, setFormat] = useState("bitwarden");
   const [oldPassword, setOldPassword] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -129,6 +130,18 @@ export function SettingsDialog({
     setConfirm("");
     const lifecycle = useVault.getState().lifecycle;
     await run(async () => {
+      if (security === "export") {
+        const count = await invoke<number | null>("export_passwords", {
+          sessionId: snapshot!.sessionId,
+          password: submitted,
+          format,
+        });
+        if (count !== null && useVault.getState().lifecycle === lifecycle) {
+          setSecurity(null);
+          toast.success(`已导出 ${count} 条密钥，导入后请删除明文文件`);
+        }
+        return;
+      }
       const next =
         security === "system"
           ? await invoke<Snapshot>("set_system_unlock", {
@@ -700,6 +713,27 @@ export function SettingsDialog({
                   </Button>
                 </div>
               </div>
+              <div className="flex items-center gap-3">
+                <div className="flex-1">
+                  <p className="text-xs font-medium">迁移到密码管理器</p>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    以明文 CSV 导出所有表中的密钥和备注
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={
+                    working ||
+                    snapshot.recoveryPending ||
+                    Boolean(snapshot.conflicts.length)
+                  }
+                  onClick={() => setSecurity("export")}
+                >
+                  <Download />
+                  导出全部密钥
+                </Button>
+              </div>
               <div className="rounded-xl bg-muted/40 p-4 text-[11px] leading-6 text-muted-foreground">
                 <p className="mb-1 flex items-center gap-1.5 font-medium text-foreground">
                   <HardDrive className="size-3.5" />
@@ -721,30 +755,53 @@ export function SettingsDialog({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {security === "system"
-                ? "启用系统解锁"
-                : security === "change"
-                  ? "修改主密码"
-                  : security === "migrate"
-                    ? "迁移到新主密码"
-                    : "导入并替换保险库"}
+              {security === "export"
+                ? "导出全部密钥"
+                : security === "system"
+                  ? "启用系统解锁"
+                  : security === "change"
+                    ? "修改主密码"
+                    : security === "migrate"
+                      ? "迁移到新主密码"
+                      : "导入并替换保险库"}
             </DialogTitle>
             <DialogDescription>
-              {security === "system"
-                ? "先确认当前主密码，再完成系统验证。你仍可随时使用主密码解锁，也可以在设置中关闭此功能。"
-                : security === "change"
-                  ? snapshot.config
-                    ? "需要联网并先完成同步，所有记录将使用新密钥重新加密。"
-                    : "所有本地记录将使用新密钥重新加密。"
-                  : security === "migrate"
-                    ? "本地离线修改会与云端合并，出现冲突时保留双方。"
-                    : "此操作将替换本地全部记录并清除同步配置，请先导出当前保险库。"}
+              {security === "export"
+                ? "文件未经加密，任何能读取文件的人都能查看全部密钥。请保存在安全位置，导入后及时删除。"
+                : security === "system"
+                  ? "先确认当前主密码，再完成系统验证。你仍可随时使用主密码解锁，也可以在设置中关闭此功能。"
+                  : security === "change"
+                    ? snapshot.config
+                      ? "需要联网并先完成同步，所有记录将使用新密钥重新加密。"
+                      : "所有本地记录将使用新密钥重新加密。"
+                    : security === "migrate"
+                      ? "本地离线修改会与云端合并，出现冲突时保留双方。"
+                      : "此操作将替换本地全部记录并清除同步配置，请先导出当前保险库。"}
             </DialogDescription>
           </DialogHeader>
           <form
             onSubmit={(event) => void securitySubmit(event)}
             className="space-y-4"
           >
+            {security === "export" && (
+              <div className="space-y-2">
+                <Label htmlFor="export-format">导出格式</Label>
+                <select
+                  id="export-format"
+                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                  value={format}
+                  disabled={working}
+                  onChange={(e) => setFormat(e.target.value)}
+                >
+                  <option value="bitwarden">Bitwarden CSV（个人保险库）</option>
+                  <option value="keepass">KeePass 通用 CSV</option>
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  表名对应{format === "bitwarden" ? "文件夹" : "分组"}
+                  ，键对应标题，值对应密码。
+                </p>
+              </div>
+            )}
             {security === "change" && (
               <div className="space-y-2">
                 <Label htmlFor="old-password">当前主密码</Label>
@@ -761,7 +818,7 @@ export function SettingsDialog({
             )}
             <div className="space-y-2">
               <Label htmlFor="new-password">
-                {security === "system"
+                {security === "system" || security === "export"
                   ? "当前主密码"
                   : security === "import"
                     ? "备份的主密码"
@@ -827,11 +884,13 @@ export function SettingsDialog({
                 }
               >
                 {working && <LoaderCircle className="animate-spin" />}
-                {security === "system"
-                  ? "启用并验证"
-                  : security === "import"
-                    ? "选择文件并替换"
-                    : "确认"}
+                {security === "export"
+                  ? "导出明文 CSV"
+                  : security === "system"
+                    ? "启用并验证"
+                    : security === "import"
+                      ? "选择文件并替换"
+                      : "确认"}
               </Button>
             </DialogFooter>
           </form>

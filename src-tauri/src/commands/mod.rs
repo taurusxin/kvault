@@ -1051,3 +1051,48 @@ pub async fn import_backup(
     status(&app, "local", "已导入加密备份，请重新配置同步目标", None);
     Ok(Some(snapshot))
 }
+#[tauri::command]
+pub async fn export_passwords(
+    state: State<'_, Shared>,
+    session_id: u64,
+    format: crate::vault::export::Format,
+    password: String,
+) -> Result<Option<usize>> {
+    let password = Zeroizing::new(password);
+    let keys = {
+        let vault = state.vault.lock().map_err(AppError::storage)?;
+        let s = vault.check(session_id)?;
+        s.keys.clone()
+    };
+    let header = blocking(move || {
+        let verified = Keys::derive(&password, keys.header.clone())?;
+        let check = crypto::seal(&true, &keys, "password-check")?;
+        crypto::open::<bool>(&check, &verified, "password-check")?;
+        Ok(keys.header.clone())
+    })
+    .await?;
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .set_title("导出全部密钥（明文）")
+        .add_filter("CSV", &["csv"])
+        .set_file_name(format.filename())
+        .save_file()
+        .await
+    else {
+        return Ok(None);
+    };
+    if !file
+        .path()
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
+    {
+        return Err(AppError::invalid("请保存为 .csv 文件"));
+    }
+    let vault = state.vault.lock().map_err(AppError::storage)?;
+    let s = vault.check(session_id)?;
+    if s.keys.header != header || !s.state.conflicts.is_empty() || s.state.rotation.is_some() {
+        return Err(AppError::invalid("保险库已变更或存在冲突，请处理后重试"));
+    }
+    let (bytes, count) = format.encode(&s.state.document)?;
+    vault.storage.write_raw(file.path(), &bytes)?;
+    Ok(Some(count))
+}

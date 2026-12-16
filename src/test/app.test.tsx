@@ -203,6 +203,37 @@ describe("保险库界面与会话", () => {
     expect(screen.getByLabelText("主密码")).toBeInTheDocument();
   });
 
+  it("明文导出使用所选格式并要求当前主密码", async () => {
+    useVault.getState().accept(fixture(), true);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "bootstrap") return bootFixture();
+      if (command === "export_passwords") return 2;
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "安全与备份" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导出全部密钥" }));
+    const dialog = within(screen.getByRole("dialog", { name: "导出全部密钥" }));
+    const submit = dialog.getByRole("button", { name: "导出明文 CSV" });
+    expect(submit).toBeDisabled();
+    const format = dialog.getByLabelText("导出格式");
+    expect(format).toHaveValue("bitwarden");
+    fireEvent.change(format, { target: { value: "keepass" } });
+    fireEvent.change(dialog.getByLabelText("当前主密码"), {
+      target: { value: "master-password" },
+    });
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("export_passwords", {
+        sessionId: 1,
+        format: "keepass",
+        password: "master-password",
+      }),
+    );
+  });
   it("系统解锁在安全设置中显式启用并确认主密码，也可以关闭", async () => {
     const snapshot = fixture();
     let revision = snapshot.revision;
